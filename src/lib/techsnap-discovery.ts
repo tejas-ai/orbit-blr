@@ -51,7 +51,7 @@ function getAnchors(html: string): Array<{href:string;label:string}> {
   }
   return out;
 }
-function trustedTechsnapUrl(raw:string,base?:string):URL {
+export function trustedTechsnapUrl(raw:string,base?:string):URL {
   const value=new URL(raw,base);
   const host=value.hostname.toLowerCase();
   const allowed=host==="techsnap.in"||host.endsWith(".techsnap.in");
