@@ -71,8 +71,11 @@ function parseCalendar(body:string,city:string,state:string):Candidate[]{
       if(["DTSTART","DTEND","URL","LOCATION"].includes(key))fields[key]=line.slice(i+1).trim();
     }
     if(!fields.URL||!fields.DTSTART)return [];
-    const start=parseIcsDate(fields.DTSTART),end=parseIcsDate(fields.DTEND||fields.DTSTART);
-    if(!start||!end||Date.parse(end)<=Date.now())return [];
+    const start=parseIcsDate(fields.DTSTART);
+    let end=parseIcsDate(fields.DTEND||fields.DTSTART);
+    if(!start)return [];
+    if(!end||Date.parse(end)<=Date.parse(start))end=new Date(Date.parse(start)+2*3600000).toISOString();
+    if(Date.parse(end)<=Date.now())return [];
     return [{url:new URL(fields.URL,BASE).toString(),kind:"events" as const,city,state,start,end,venue:fields.LOCATION}];
   });
 }
@@ -108,8 +111,12 @@ function parseIsoFromJsonLd(html:string):{start:string;end:string}|null{
       const data=JSON.parse(block[1]);
       const list=Array.isArray(data)?data:[data];
       for(const item of list){
-        const start=item.startDate,end=item.endDate||item.startDate;
-        if(start&&end&&Date.parse(start)>0&&Date.parse(end)>Date.now())return {start:new Date(start).toISOString(),end:new Date(end).toISOString()};
+        const start=item.startDate,end=item.endDate;
+        if(start&&Date.parse(start)>0&&Date.parse(start)>Date.now()){
+          const startIso=new Date(start).toISOString();
+          const endIso=end&&Date.parse(end)>Date.parse(start)?new Date(end).toISOString():new Date(Date.parse(startIso)+2*3600000).toISOString();
+          return {start:startIso,end:endIso};
+        }
       }
     }catch{}
   }
