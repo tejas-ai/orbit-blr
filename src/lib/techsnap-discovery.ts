@@ -4,9 +4,10 @@ import crypto from "node:crypto";
 const { Pool } = pg;
 const BASE = "https://techsnap.in";
 const TIMEOUT = 7000;
-const MAX_CITY_ITEMS = 3;
-const MAX_HACKATHONS = 24;
-const CONCURRENCY = 12;
+const MAX_CITY_ITEMS = 2;
+const MAX_HACKATHONS = 32;
+const MAX_CITY_HACKATHONS = 1;
+const CONCURRENCY = 16;
 
 const CITIES = [
   ["bangalore","Bengaluru","Karnataka"],["delhi","Delhi NCR","Delhi"],
@@ -138,6 +139,16 @@ function parseTextDate(s:string):{start:string;end:string}|null{
   const end=new Date(start.getTime()+2*3600000);
   return {start:start.toISOString(),end:end.toISOString()};
 }
+async function calendarRange(html:string,candidate:Candidate):Promise<{start:string;end:string;venue?:string}|null>{
+  const calendar=getAnchors(html).find(item=>{
+    try{return new URL(item.href,candidate.url).pathname.endsWith(".ics");}catch{return false;}
+  });
+  if(!calendar)return null;
+  const calendarUrl=new URL(calendar.href,candidate.url).toString();
+  const parsed=parseCalendar(await fetchText(calendarUrl),candidate.city||"",candidate.state||"");
+  const first=parsed[0];
+  return first?{start:first.start!,end:first.end!,venue:first.venue}:null;
+}
 function category(name:string,desc:string,kind:Candidate["kind"]):string{
   if(kind==="hackathons")return "Hackathons";
   const s=(name+" "+desc).toLowerCase();
@@ -156,7 +167,7 @@ type EventData={
   start:string;end:string;city:string|null;state:string|null;format:"online"|"hybrid"|"in_person";
   venue:string;area:string;free:boolean;price:"free"|"paid"|"unknown";
   registration:string;status:string;kind:"events"|"hackathons";sources:string[];notes:string;
-  deadline:string|null;address:string|null;
+  deadline:string|null;address:string|null;hackathonDetails:Record<string,unknown>|null;
 };
 async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const html=await fetchText(candidate.url);
@@ -171,7 +182,15 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const registration=external(registerAnchor?.href||officialAnchor?.href||"",candidate.url);
   if(!official||!registration)return null;
   const jsonDate=parseIsoFromJsonLd(html);
-  const range=candidate.start&&candidate.end?{start:candidate.start,end:candidate.end}:jsonDate||parseTextDate(description+" "+body);
+  let range=candidate.start&&candidate.end?{start:candidate.start,end:candidate.end}:jsonDate;
+  let calendarVenue:string|undefined;
+  if(!range){
+    try{
+      const fromCalendar=await calendarRange(html,candidate);
+      if(fromCalendar){range={start:fromCalendar.start,end:fromCalendar.end};calendarVenue=fromCalendar.venue;}
+    }catch{}
+  }
+  if(!range&&candidate.kind==="events")range=parseTextDate(description+" "+body);
   if(!range||Date.parse(range.end)<=Date.now()||Date.parse(range.end)<=Date.parse(range.start))return null;
   const found=candidate.city?{city:candidate.city,state:candidate.state||null}:cityFrom(description+" "+body);
   const online=/\bonline\b|\bvirtual\b/i.test(description+" "+body)&&!found.city;
@@ -181,14 +200,22 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const free=/free to attend|admission:\s*free|standard:\s*free|general admission:\s*free/i.test(body);
   const price=free?"free":/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)/i.test(body)?"paid":"unknown";
   const amount=body.match(/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)\s*([\d,]+)/i)?.[1];
-  const deadlineText=body.match(/(?:application|registration)\s+(?:deadline|closes?)\s*(?:on|:)?\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/i)?.[1];
+  const deadlineText=body.match(/(?:applications?\s+(?:close(?:d|s)?|deadline)|registration\s+(?:close(?:d|s)?|deadline))\s*(?:on|:)?\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/i)?.[1];
   const deadline=deadlineText?new Date(deadlineText+" 23:59:59 GMT+0530"):null;
+  const team=body.match(/Teams?\s+of\s+(\d+)\s+to\s+(\d+)/i);
+  const eligibility=body.match(/Open to\s*:?\s*([^.!|]+)/i)?.[1]?.trim();
+  const hackathonDetails=candidate.kind==="hackathons"?{
+    ...(team?{team_size:team[1]+"–"+team[2]}:{}),
+    ...(deadline?{application_deadline:deadline.toISOString()}:{}),
+    ...(eligibility?{eligibility:eligibility.slice(0,255)}:{})
+  }:null;
   const closed=/registration closed|applications closed|sold out|fully booked/i.test(body)||(deadline&&deadline.getTime()<Date.now())||false;
   const waiting=/waitlist/i.test(body);
   const approval=/subject to approval|approval required|host approval/i.test(body);
   const status=closed?"closed":waiting?"waitlist":approval?"approval_required":"open";
   const cityInArea=city||(online?"Online":"India");
-  const place= candidate.venue||meta(html,"place")||meta(html,"event:location")||(online?"Online":city||"Venue to be announced");
+  const venueLine=body.match(/([^.!]{2,100}?)\s+—\s+[^.!]{2,160},\s*(?:India|[A-Z][a-z]+)/)?.[1]?.trim();
+  const place=calendarVenue||candidate.venue||meta(html,"place")||meta(html,"event:location")||venueLine||(online?"Online":city||"Venue to be announced");
   const id="evt-ts-"+crypto.createHash("sha256").update(candidate.url).digest("hex").slice(0,20);
   return {
     id,slug:slug(name)+"-"+id.slice(-6),name,category:category(name,description,candidate.kind),
@@ -198,7 +225,8 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
     sources:[candidate.url,official],
     notes:"Discovered from Techsnap's India-wide event index. The event detail page links to the organiser's own event page and registration page. Reconfirm date, eligibility and admission terms with the organiser. Perks remain unverified unless separately evidenced.",
     deadline:deadline?deadline.toISOString():null,
-    address:city?body.match(/(?:Venue|Address)\s*:\s*([^.!]+)/i)?.[1]?.slice(0,450)||null:null
+    address:city?body.match(/(?:Venue|Address)\s*:\s*([^.!]+)/i)?.[1]?.slice(0,450)||null:null,
+    hackathonDetails
   };
 }
 async function saveEvent(pool:pg.Pool,event:EventData):Promise<"created"|"updated"|"skipped">{
@@ -210,14 +238,14 @@ async function saveEvent(pool:pg.Pool,event:EventData):Promise<"created"|"update
     const row=old.rows[0],sources=Array.isArray(row.source_urls)?row.source_urls:[];
     if(row.registration_url!==event.registration&&!sources.includes(event.sources[0]))return "skipped";
     await pool.query(
-      "UPDATE events SET city=COALESCE(city,$2),state=COALESCE(state,$3),event_format=$4,event_type=$5,price_status=CASE WHEN $6='unknown' AND price_status IS NOT NULL THEN price_status ELSE $6 END,registration_status=$7,approval_required=$8,last_verified_at=NOW(),source_urls=$9::jsonb,verification_notes=$10,updated_at=NOW() WHERE id=$1",
+      "UPDATE events SET city=COALESCE($2,city),state=COALESCE($3,state),event_format=$4,event_type=$5,price_status=CASE WHEN $6='unknown' AND price_status IS NOT NULL THEN price_status ELSE $6 END,registration_status=$7,approval_required=$8,last_verified_at=NOW(),source_urls=$9::jsonb,verification_notes=$10,updated_at=NOW() WHERE id=$1",
       [row.id,event.city,event.state,event.format,event.kind,event.price,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes]
     );
     return "updated";
   }
   await pool.query(
     "INSERT INTO events (id,slug,name,category,organizer,description,start_at,end_at,timezone,venue,area,address,is_in_person,is_free,registration_url,registration_status,approval_required,goodies_status,certificate_status,food_status,source_urls,verification_notes,last_verified_at,publication_status,who_should_attend,topics_covered,agenda,featured,city,state,event_format,event_type,price_status,fee_amount,fee_currency,fee_is_from,hackathon_details,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'Asia/Kolkata',$9,$10,$11,$12,$13,$14,$15,$16,'unverified','unverified','unverified',$17::jsonb,$18,NOW(),'published','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,FALSE,$19,$20,$21,$22,$23,$24,'INR',FALSE,$25::jsonb,NOW(),NOW())",
-    [event.id,event.slug,event.name,event.category,event.organizer,event.description,event.start,event.end,event.venue,event.area,event.address,event.format!=="online",event.free,event.registration,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes,event.city,event.state,event.format,event.kind,event.price,amountOrNull(event),JSON.stringify(event.kind==="hackathons"&&event.deadline?{application_deadline:event.deadline}:null)]
+    [event.id,event.slug,event.name,event.category,event.organizer,event.description,event.start,event.end,event.venue,event.area,event.address,event.format!=="online",event.free,event.registration,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes,event.city,event.state,event.format,event.kind,event.price,amountOrNull(event),JSON.stringify(event.hackathonDetails)]
   );
   return "created";
 }
@@ -252,16 +280,28 @@ export async function runTechsnapDiscovery():Promise<Record<string,unknown>>{
     const candidates:Candidate[]=[];
     for(const values of perCity.values())candidates.push(...values.sort((a,b)=>Date.parse(a.start||"")-Date.parse(b.start||"")).slice(0,MAX_CITY_ITEMS));
 
-    try{
-      const listing=await fetchText(BASE+"/hackathons");
-      const unique=new Set<string>();
-      for(const match of listing.matchAll(/href=["'](\/hackathons\/[^"'?#]+)["']/gi)){
-        if(/\/hackathons\/(city|topic|submit|this-week|this-weekend)/i.test(match[1]))continue;
+    const hackathonIndexes=await Promise.all([
+      fetchText(BASE+"/hackathons/open-now").catch(error=>{errors.push("Open hackathons index: "+String(error));return "";}),
+      ...CITIES.map(async([slug])=>fetchText(BASE+"/hackathons/city/"+slug).catch(error=>{errors.push("Hackathon city "+slug+": "+String(error));return "";}))
+    ]);
+    const unique=new Set<string>();
+    const openIndex=hackathonIndexes[0]||"";
+    for(const match of openIndex.matchAll(/href=["'](\/hackathons\/[^"'?#]+)["']/gi)){
+      if(/\/hackathons\/(city|topic|submit|this-week|this-weekend|open-now|online|near-me|students|ai|healthcare|climate|cybersecurity|hardware|web3|fintech)/i.test(match[1]))continue;
+      const url=new URL(match[1],BASE).toString();
+      if(!known.has(url)&&!unique.has(url)){unique.add(url);candidates.push({url,kind:"hackathons"});}
+      if(unique.size>=MAX_HACKATHONS)break;
+    }
+    for(let i=1;i<hackathonIndexes.length;i++){
+      const [,city,state]=CITIES[i-1];
+      let added=0;
+      for(const match of (hackathonIndexes[i]||"").matchAll(/href=["'](\/hackathons\/[^"'?#]+)["']/gi)){
+        if(/\/hackathons\/(city|topic|submit|this-week|this-weekend|open-now|online|near-me|students|ai|healthcare|climate|cybersecurity|hardware|web3|fintech)/i.test(match[1]))continue;
         const url=new URL(match[1],BASE).toString();
-        if(!known.has(url)&&!unique.has(url)){unique.add(url);candidates.push({url,kind:"hackathons"});}
-        if(unique.size>=MAX_HACKATHONS)break;
+        if(!known.has(url)&&!unique.has(url)){unique.add(url);candidates.push({url,kind:"hackathons",city,state});added++;}
+        if(added>=MAX_CITY_HACKATHONS)break;
       }
-    }catch(error){errors.push("Hackathons directory: "+String(error));}
+    }
 
     let cursor=0;
     const workers=Array.from({length:Math.min(CONCURRENCY,candidates.length)},async()=>{
