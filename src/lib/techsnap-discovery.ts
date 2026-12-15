@@ -112,7 +112,8 @@ async function resolveRegistrationUrl(raw:string,base:string):Promise<string|nul
     }
     const finalUrl=response.url;
     await response.body?.cancel().catch(()=>{});
-    if(!response.ok)return null;
+    // Keep the resolved organiser destination even when its platform blocks
+    // automated HEAD/Range checks; never publish the Techsnap redirect itself.
     return external(finalUrl,intermediate.toString());
   }catch{return null;}
 }
