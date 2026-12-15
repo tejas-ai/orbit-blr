@@ -9,6 +9,7 @@ on:
     branches:
       - codex/india-discovery
       - fix/orbit-live-discovery-20261215
+      - fix/orbit-discovery-host-allowlist-20261215
 
 permissions:
   contents: read
