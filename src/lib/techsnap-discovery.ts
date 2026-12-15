@@ -242,7 +242,6 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const city=format==="online"?null:found.city,state=format==="online"?null:found.state;
   const free=/free to attend|admission:\s*free|standard:\s*free|general admission:\s*free/i.test(body);
   const price=free?"free":/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)/i.test(body)?"paid":"unknown";
-  const amount=body.match(/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)\s*([\d,]+)/i)?.[1];
   const deadlineText=body.match(/(?:applications?\s+(?:close(?:d|s)?|deadline)|registration\s+(?:close(?:d|s)?|deadline))\s*(?:on|:)?\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/i)?.[1];
   const deadline=deadlineText?new Date(deadlineText+" 23:59:59 GMT+0530"):null;
   const team=body.match(/Teams?\s+of\s+(\d+)\s+to\s+(\d+)/i);
@@ -288,12 +287,10 @@ async function saveEvent(pool:pg.Pool,event:EventData):Promise<"created"|"update
   }
   await pool.query(
     "INSERT INTO events (id,slug,name,category,organizer,description,start_at,end_at,timezone,venue,area,address,is_in_person,is_free,registration_url,registration_status,approval_required,goodies_status,certificate_status,food_status,source_urls,verification_notes,last_verified_at,publication_status,who_should_attend,topics_covered,agenda,featured,city,state,event_format,event_type,price_status,fee_amount,fee_currency,fee_is_from,hackathon_details,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'Asia/Kolkata',$9,$10,$11,$12,$13,$14,$15,$16,'unverified','unverified','unverified',$17::jsonb,$18,NOW(),'published','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,FALSE,$19,$20,$21,$22,$23,$24,'INR',FALSE,$25::jsonb,NOW(),NOW())",
-    [event.id,event.slug,event.name,event.category,event.organizer,event.description,event.start,event.end,event.venue,event.area,event.address,event.format!=="online",event.free,event.registration,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes,event.city,event.state,event.format,event.kind,event.price,amountOrNull(event),JSON.stringify(event.hackathonDetails)]
+    [event.id,event.slug,event.name,event.category,event.organizer,event.description,event.start,event.end,event.venue,event.area,event.address,event.format!=="online",event.free,event.registration,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes,event.city,event.state,event.format,event.kind,event.price,null,JSON.stringify(event.hackathonDetails)]
   );
   return "created";
 }
-function amountOrNull(_event:EventData):number|null{return null;}
-
 export async function runTechsnapDiscovery():Promise<Record<string,unknown>>{
   const connection=process.env.DATABASE_URL?.trim();
   if(!connection)throw new Error("DATABASE_URL is missing");
