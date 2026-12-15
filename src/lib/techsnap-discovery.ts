@@ -238,8 +238,8 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const found=candidate.city?{city:candidate.city,state:candidate.state||null}:cityFrom(description+" "+body);
   const online=candidate.forceOnline===true||(/\bonline\b|\bvirtual\b/i.test(description+" "+body)&&!found.city);
   const hybrid=/\bhybrid\b/i.test(description+" "+body);
-  const format=online?"online":hybrid?"hybrid":"in_person";
-  const city=online?null:found.city,state=online?null:found.state;
+  const format=hybrid?"hybrid":online?"online":"in_person";
+  const city=format==="online"?null:found.city,state=format==="online"?null:found.state;
   const free=/free to attend|admission:\s*free|standard:\s*free|general admission:\s*free/i.test(body);
   const price=free?"free":/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)/i.test(body)?"paid":"unknown";
   const amount=body.match(/(?:ticket|admission|registration|entry)\s+(?:fee|price)\s*[:\-]?\s*(?:₹|INR|Rs\.?)\s*([\d,]+)/i)?.[1];
