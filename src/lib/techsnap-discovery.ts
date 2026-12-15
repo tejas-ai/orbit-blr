@@ -51,13 +51,40 @@ function getAnchors(html: string): Array<{href:string;label:string}> {
   }
   return out;
 }
+export function trustedTechsnapUrl(raw:string,base?:string):URL {
+  const value=new URL(raw,base);
+  const host=value.hostname.toLowerCase();
+  const allowed=host==="techsnap.in"||host.endsWith(".techsnap.in");
+  if(value.protocol!=="https:"||!allowed||value.username||value.password||value.port){
+    throw new Error("Discovery fetch blocked: URL is outside the trusted Techsnap HTTPS domain");
+  }
+  return value;
+}
+
 async function fetchText(url: string): Promise<string> {
-  const response=await fetch(url,{
-    headers:{ "User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)","Accept":"text/calendar,text/html,*/*" },
-    redirect:"follow",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT)
-  });
-  if(!response.ok)throw new Error("HTTP "+response.status+" at "+url);
-  return response.text();
+  // Never follow a feed-provided or page-provided URL to another host. This
+  // keeps compromised event listings from turning the scheduled importer
+  // into an SSRF proxy.
+  let current=trustedTechsnapUrl(url);
+  for(let hop=0;hop<5;hop++){
+    const response=await fetch(current.toString(),{
+      headers:{ "User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)","Accept":"text/calendar,text/html,*/*" },
+      redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT)
+    });
+    if(response.status>=300&&response.status<400){
+      const location=response.headers.get("location");
+      await response.body?.cancel().catch(()=>{});
+      if(!location)throw new Error("Techsnap redirect has no Location header");
+      current=trustedTechsnapUrl(location,current.toString());
+      continue;
+    }
+    if(!response.ok){
+      await response.body?.cancel().catch(()=>{});
+      throw new Error("HTTP "+response.status+" at "+current.toString());
+    }
+    return response.text();
+  }
+  throw new Error("Too many redirects while fetching Techsnap source");
 }
 function parseIcsDate(raw:string):string|null {
   const m=raw.trim().match(/^(\d{4})(\d{2})(\d{2})T?(\d{2})?(\d{2})?(\d{2})?(Z)?$/);
