@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { archiveExpiredEvents } from "@/lib/event-archival";
+import { runTechsnapDiscovery } from "@/lib/techsnap-discovery";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function timingSafeCompare(a: string, b: string): boolean {
   const hashA = crypto.createHash("sha256").update(a).digest();
@@ -49,13 +51,22 @@ async function handleMaintenance(request: NextRequest) {
   }
 
   try {
-    const report = await archiveExpiredEvents("hourly-maintenance-cron");
+    const maintenance = await archiveExpiredEvents("daily-maintenance-cron");
+    let discovery: Record<string, unknown>;
+    try {
+      discovery = await runTechsnapDiscovery();
+    } catch (discoveryError: unknown) {
+      const discoveryMessage = discoveryError instanceof Error ? discoveryError.message : String(discoveryError);
+      console.error("Event discovery failed:", discoveryMessage);
+      discovery = { success: false, error: discoveryMessage };
+    }
     return NextResponse.json(
       {
         success: true,
         service: "ORBIT-BLR-Maintenance-Engine",
-        version: "3.3",
-        report,
+        version: "4.0",
+        maintenance,
+        discovery,
       },
       { headers: NO_CACHE_HEADERS }
     );

@@ -44,6 +44,9 @@ test('city is data-driven; missing city never defaults to Bengaluru', () => {
   assert.equal(eventCity({...base,city:'Mysuru'}),'Mysuru');
   assert.equal(eventCity({...base,city:null,address:'',venue:'TBA',area:'TBA'}),null);
   assert.equal(eventCity({...base,city:null,address:'Noida, India'}),'Delhi NCR');
+  // The road name contains Chandigarh, but the campus itself is in Rajpura.
+  assert.equal(eventCity({...base,city:null,address:'Chandigarh–Patiala National Highway',venue:'Chitkara University',area:'Rajpura, Punjab'}),'Rajpura');
+  assert.equal(eventCity({...base,city:null,address:'National Institute of Technology Hamirpur',venue:'NIT Hamirpur',area:'Hamirpur, Himachal Pradesh'}),'Hamirpur');
 });
 test('online and hybrid formats stay distinct', () => {
   assert.equal(eventFormat({...base,event_format:'hybrid'}),'hybrid');

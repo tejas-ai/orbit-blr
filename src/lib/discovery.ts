@@ -8,10 +8,14 @@ export type AdvancedFilters = { type: typeof TYPES[number]["value"]; price: type
 export const DEFAULT_ADVANCED: AdvancedFilters = { type: "all", price: "all", dateFilter: "all" };
 export const POPULAR_CITIES = ["Bengaluru", "Hyderabad", "Mumbai", "Delhi NCR", "Chennai", "Pune"];
 const CITY_ALIASES: Record<string, string[]> = {
+  // Smaller campus cities must be checked before nearby metro names in a road or venue address.
+  Rajpura: ["rajpura"], Hamirpur: ["hamirpur"], Patiala: ["patiala"],
   Bengaluru: ["bengaluru", "bangalore"], Hyderabad: ["hyderabad"], Mumbai: ["mumbai", "bombay"],
-  "Delhi NCR": ["delhi", "new delhi", "delhi ncr", "noida", "gurugram", "gurgaon", "faridabad", "ghaziabad"],
-  Chennai: ["chennai", "madras"], Pune: ["pune"], Kolkata: ["kolkata"], Ahmedabad: ["ahmedabad"],
+  "Delhi NCR": ["delhi ncr", "new delhi", "noida", "gurugram", "gurgaon", "faridabad", "ghaziabad", "delhi"],
+  Chennai: ["chennai", "madras"], Pune: ["pune"], Kolkata: ["kolkata", "calcutta"], Ahmedabad: ["ahmedabad"],
   Kochi: ["kochi", "cochin"], Jaipur: ["jaipur"], Chandigarh: ["chandigarh"], Indore: ["indore"],
+  Nagpur: ["nagpur"], Coimbatore: ["coimbatore"], Lucknow: ["lucknow"], Bhopal: ["bhopal"],
+  Mysuru: ["mysuru", "mysore"], Surat: ["surat"], Visakhapatnam: ["visakhapatnam", "vizag"],
 };
 export function normalizeCity(value: string): string {
   const clean = value.trim();
