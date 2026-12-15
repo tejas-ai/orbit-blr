@@ -5,6 +5,7 @@ const { Pool } = pg;
 const BASE = "https://techsnap.in";
 const TIMEOUT = 7000;
 const MAX_CITY_ITEMS = 2;
+const MAX_ONLINE_EVENTS = 6;
 const MAX_HACKATHONS = 32;
 const MAX_CITY_HACKATHONS = 1;
 const CONCURRENCY = 16;
@@ -22,7 +23,7 @@ const CITIES = [
 
 type Candidate = {
   url: string; kind: "events" | "hackathons"; city?: string; state?: string;
-  start?: string; end?: string; venue?: string;
+  start?: string; end?: string; venue?: string; forceOnline?: boolean;
 };
 
 function decode(s: string): string {
@@ -193,7 +194,7 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   if(!range&&candidate.kind==="events")range=parseTextDate(description+" "+body);
   if(!range||Date.parse(range.end)<=Date.now()||Date.parse(range.end)<=Date.parse(range.start))return null;
   const found=candidate.city?{city:candidate.city,state:candidate.state||null}:cityFrom(description+" "+body);
-  const online=/\bonline\b|\bvirtual\b/i.test(description+" "+body)&&!found.city;
+  const online=candidate.forceOnline===true||(/\bonline\b|\bvirtual\b/i.test(description+" "+body)&&!found.city);
   const hybrid=/\bhybrid\b/i.test(description+" "+body);
   const format=online?"online":hybrid?"hybrid":"in_person";
   const city=online?null:found.city,state=online?null:found.state;
@@ -279,6 +280,20 @@ export async function runTechsnapDiscovery():Promise<Record<string,unknown>>{
     }
     const candidates:Candidate[]=[];
     for(const values of perCity.values())candidates.push(...values.sort((a,b)=>Date.parse(a.start||"")-Date.parse(b.start||"")).slice(0,MAX_CITY_ITEMS));
+
+    // Add online technology meetups and workshops, which do not appear in city calendars.
+    try{
+      const onlineIndex=await fetchText(BASE+"/events/topic/online-events");
+      const uniqueOnline=new Set<string>();
+      for(const match of onlineIndex.matchAll(/href=["'](\/events\/[^"'?#]+)["']/gi)){
+        if(/\/events\/(city|topic|submit|this-week|this-weekend|calendar)/i.test(match[1]))continue;
+        const url=new URL(match[1],BASE).toString();
+        if(!known.has(url)&&!uniqueOnline.has(url)&&!candidates.some(item=>item.url===url)){
+          uniqueOnline.add(url);candidates.push({url,kind:"events",forceOnline:true});
+        }
+        if(uniqueOnline.size>=MAX_ONLINE_EVENTS)break;
+      }
+    }catch(error){errors.push("Online events index: "+String(error));}
 
     const hackathonIndexes=await Promise.all([
       fetchText(BASE+"/hackathons/open-now").catch(error=>{errors.push("Open hackathons index: "+String(error));return "";}),
