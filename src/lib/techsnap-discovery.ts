@@ -3,8 +3,9 @@ import crypto from "node:crypto";
 
 const { Pool } = pg;
 const BASE = "https://techsnap.in";
-const TIMEOUT = 7000;
+const TIMEOUT = 5000;
 const MAX_CITY_ITEMS = 2;
+const MAX_REFRESH_ITEMS = 40;
 const MAX_ONLINE_EVENTS = 6;
 const MAX_HACKATHONS = 32;
 const MAX_CITY_HACKATHONS = 1;
@@ -225,7 +226,7 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const registration=await resolveRegistrationUrl(registerAnchor?.href||officialAnchor?.href||"",candidate.url);
   if(!official||!registration)return null;
   const jsonDate=parseIsoFromJsonLd(html);
-  let range=candidate.start&&candidate.end?{start:candidate.start,end:candidate.end}:jsonDate;
+  let range=candidate.start&&candidate.end?{start:candidate.start,end:candidate.end}:null;
   let calendarVenue:string|undefined;
   if(!range){
     try{
@@ -233,6 +234,7 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
       if(fromCalendar){range={start:fromCalendar.start,end:fromCalendar.end};calendarVenue=fromCalendar.venue;}
     }catch{}
   }
+  if(!range)range=jsonDate;
   if(!range&&candidate.kind==="events")range=parseTextDate(description+" "+body);
   if(!range||Date.parse(range.end)<=Date.now()||Date.parse(range.end)<=Date.parse(range.start))return null;
   const found=candidate.city?{city:candidate.city,state:candidate.state||null}:cityFrom(description+" "+body);
@@ -280,8 +282,8 @@ async function saveEvent(pool:pg.Pool,event:EventData):Promise<"created"|"update
     const row=old.rows[0],sources=Array.isArray(row.source_urls)?row.source_urls:[];
     if(row.registration_url!==event.registration&&!sources.includes(event.sources[0]))return "skipped";
     await pool.query(
-      "UPDATE events SET city=COALESCE($2,city),state=COALESCE($3,state),event_format=$4,event_type=$5,price_status=CASE WHEN $6='unknown' AND price_status IS NOT NULL THEN price_status ELSE $6 END,registration_status=$7,approval_required=$8,last_verified_at=NOW(),source_urls=$9::jsonb,verification_notes=$10,updated_at=NOW() WHERE id=$1",
-      [row.id,event.city,event.state,event.format,event.kind,event.price,event.status,event.status==="approval_required",JSON.stringify(event.sources),event.notes]
+      "UPDATE events SET name=$2,category=$3,organizer=$4,description=$5,start_at=$6,end_at=$7,venue=$8,area=$9,address=COALESCE($10,address),is_in_person=$11,is_free=CASE WHEN $12='unknown' THEN is_free ELSE $13 END,registration_url=$14,registration_status=$15,approval_required=$16,city=CASE WHEN $17='online' THEN NULL ELSE COALESCE($18,city) END,state=CASE WHEN $17='online' THEN NULL ELSE COALESCE($19,state) END,event_format=$17,event_type=$20,price_status=CASE WHEN $12='unknown' AND price_status IS NOT NULL THEN price_status ELSE $12 END,source_urls=$21::jsonb,verification_notes=$22,hackathon_details=COALESCE($23::jsonb,hackathon_details),last_verified_at=NOW(),updated_at=NOW() WHERE id=$1",
+      [row.id,event.name,event.category,event.organizer,event.description,event.start,event.end,event.venue,event.area,event.address,event.format!=="online",event.price,event.free,event.registration,event.status,event.status==="approval_required",event.format,event.city,event.state,event.kind,JSON.stringify(event.sources),event.notes,JSON.stringify(event.hackathonDetails)]
     );
     return "updated";
   }
@@ -301,9 +303,26 @@ export async function runTechsnapDiscovery():Promise<Record<string,unknown>>{
   try{
     await pool.query("ALTER TABLE events ADD COLUMN IF NOT EXISTS city VARCHAR(128); ALTER TABLE events ADD COLUMN IF NOT EXISTS state VARCHAR(128); ALTER TABLE events ADD COLUMN IF NOT EXISTS event_format VARCHAR(24); ALTER TABLE events ADD COLUMN IF NOT EXISTS event_type VARCHAR(24); ALTER TABLE events ADD COLUMN IF NOT EXISTS price_status VARCHAR(24); ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_amount NUMERIC(12,2); ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_currency VARCHAR(8); ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_is_from BOOLEAN NOT NULL DEFAULT FALSE; ALTER TABLE events ADD COLUMN IF NOT EXISTS hackathon_details JSONB; CREATE TABLE IF NOT EXISTS event_discovery_runs (id BIGSERIAL PRIMARY KEY,started_at TIMESTAMPTZ NOT NULL,completed_at TIMESTAMPTZ NOT NULL,feed_records INTEGER NOT NULL,pages_checked INTEGER NOT NULL,created_count INTEGER NOT NULL,updated_count INTEGER NOT NULL,skipped_count INTEGER NOT NULL,errors JSONB NOT NULL DEFAULT '[]'::jsonb)");
     await pool.query("UPDATE events SET city='Rajpura',state='Punjab',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-techacks-5-chitkara-rajpura-20270115'; UPDATE events SET registration_status='closed',approval_required=FALSE WHERE id='evt-hft-excel-mec-kochi-20270102'; UPDATE events SET city='Hamirpur',state='Himachal Pradesh',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-hack-6-csec-nit-hamirpur-20270122'; UPDATE events SET city='Kochi',state='Kerala',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-hft-excel-mec-kochi-20270102'; UPDATE events SET city='Kochi',state='Kerala',event_type='events',event_format='in_person',price_status='free' WHERE id='evt-globalai-nights-kochi-20261217'; UPDATE events SET city='Bengaluru',state='Karnataka',event_type='events',event_format='hybrid',price_status='free' WHERE id='evt-ksug-ai-india-13-hpe-20261219'; UPDATE events SET city='Mumbai',state='Maharashtra',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-quasar-5-mumbai-20270123'; UPDATE events SET city='Pune',state='Maharashtra',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-innerve-11-ait-pune-20270129'; UPDATE events SET city='Kolkata',state='West Bengal',event_type='hackathons',event_format='in_person',price_status='free' WHERE id='evt-diversion-2k27-iem-kolkata-20270306'");
-    const knownRows=await pool.query("SELECT source_urls FROM events WHERE end_at>NOW()-INTERVAL '1 day'");
+    const knownRows=await pool.query(
+      "SELECT source_urls,city,state,event_type,category,event_format FROM events WHERE publication_status='published' AND end_at>NOW() AND source_urls::text LIKE '%techsnap.in/%' ORDER BY last_verified_at ASC NULLS FIRST,start_at ASC"
+    );
     const known=new Set<string>();
-    for(const row of knownRows.rows)for(const url of (Array.isArray(row.source_urls)?row.source_urls:[]))if(typeof url==="string"&&url.startsWith(BASE+"/"))known.add(url);
+    const refreshCandidates:Candidate[]=[];
+    for(const row of knownRows.rows){
+      const sources=Array.isArray(row.source_urls)?row.source_urls:[];
+      const source= sources.find((url:unknown)=>typeof url==="string"&&(url.startsWith(BASE+"/events/")||url.startsWith(BASE+"/hackathons/")));
+      if(typeof source!=="string")continue;
+      known.add(source);
+      if(refreshCandidates.length<MAX_REFRESH_ITEMS){
+        const kind=row.event_type==="hackathons"||row.category==="Hackathons"?"hackathons":"events";
+        refreshCandidates.push({
+          url:source,kind,
+          city:typeof row.city==="string"?row.city:undefined,
+          state:typeof row.state==="string"?row.state:undefined,
+          forceOnline:row.event_format==="online"
+        });
+      }
+    }
 
     const feeds=await Promise.all(CITIES.map(async([slug,city,state])=>{
       try{return parseCalendar(await fetchText(BASE+"/events/city/"+slug+"/calendar.ics"),city,state);}
@@ -317,7 +336,7 @@ export async function runTechsnapDiscovery():Promise<Record<string,unknown>>{
       const values=perCity.get(key)||[];
       values.push(candidate);perCity.set(key,values);
     }
-    const candidates:Candidate[]=[];
+    const candidates:Candidate[]=[...refreshCandidates];
     for(const values of perCity.values())candidates.push(...values.sort((a,b)=>Date.parse(a.start||"")-Date.parse(b.start||"")).slice(0,MAX_CITY_ITEMS));
 
     // Add online technology meetups and workshops, which do not appear in city calendars.
