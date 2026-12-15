@@ -85,7 +85,35 @@ function external(raw:string,base:string):string|null{
   try{
     const u=new URL(raw,base);
     if(u.protocol!=="https:"||u.username||u.password||u.hostname==="techsnap.in"||u.hostname.endsWith(".techsnap.in"))return null;
+    const host=u.hostname.toLowerCase();
+    if(host==="localhost"||host.endsWith(".local")||host==="::1"||host==="0.0.0.0")return null;
+    if(/^10\./.test(host)||/^127\./.test(host)||/^192\.168\./.test(host)||/^169\.254\./.test(host))return null;
+    const private172=host.match(/^172\.(\d+)\./);
+    if(private172&&Number(private172[1])>=16&&Number(private172[1])<=31)return null;
     return u.toString();
+  }catch{return null;}
+}
+async function resolveRegistrationUrl(raw:string,base:string):Promise<string|null>{
+  const direct=external(raw,base);
+  if(direct)return direct;
+  let intermediate:URL;
+  try{intermediate=new URL(raw,base);}catch{return null;}
+  if(intermediate.protocol!=="https:"||!(intermediate.hostname==="techsnap.in"||intermediate.hostname.endsWith(".techsnap.in")))return null;
+  try{
+    let response=await fetch(intermediate.toString(),{
+      method:"HEAD",redirect:"follow",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
+      headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)"}
+    });
+    if(response.status===405||response.status===501){
+      response=await fetch(intermediate.toString(),{
+        method:"GET",redirect:"follow",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
+        headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)","Range":"bytes=0-0"}
+      });
+    }
+    const finalUrl=response.url;
+    await response.body?.cancel().catch(()=>{});
+    if(!response.ok)return null;
+    return external(finalUrl,intermediate.toString());
   }catch{return null;}
 }
 function slug(s:string):string{return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,76);}
@@ -180,7 +208,7 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   const officialAnchor=links.find(x=>/organiser's event page|organizer's event page/i.test(x.label));
   const registerAnchor=links.find(x=>/register on the organiser's site|register on the organizer's site/i.test(x.label));
   const official=external(officialAnchor?.href||registerAnchor?.href||"",candidate.url);
-  const registration=external(registerAnchor?.href||officialAnchor?.href||"",candidate.url);
+  const registration=await resolveRegistrationUrl(registerAnchor?.href||officialAnchor?.href||"",candidate.url);
   if(!official||!registration)return null;
   const jsonDate=parseIsoFromJsonLd(html);
   let range=candidate.start&&candidate.end?{start:candidate.start,end:candidate.end}:jsonDate;
