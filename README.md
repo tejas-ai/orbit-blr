@@ -1,20 +1,21 @@
 # ORBIT BLR 🚀
 
 **Discover. Connect. Build.**  
-*The Verified Directory for Genuinely Free, In-Person Technology & Professional Networking Events in Bengaluru, Karnataka, India.*
+*India-wide discovery for technology events, workshops, conferences, communities and hackathons — online, hybrid and in person.*
 
 ---
 
 ## 🌟 Mission & Overview
 
-**ORBIT BLR** is built specifically for Bengaluru's vibrant student, developer, hacker, and researcher ecosystem. Instead of wasting hours sifting through fragmented websites, misleading "free-tier" tickets with hidden fees, or unverified claims, ORBIT BLR provides an authoritative, vetted source of truth for free in-person technical meetups and workshops.
+**ORBIT BLR** helps students, developers, founders and technology communities discover opportunities across India. It combines city calendars, online-event listings and hackathon feeds, then links people to organiser-controlled event and registration pages.
 
 ### Key Pillars:
-1. **100% Free Entry:** Non-negotiable. Only events with genuinely zero-cost admission are published.
-2. **Physical Bengaluru Premises:** In-person venues with exact addresses, landmarks, and nearest Namma Metro stations.
-3. **Verified Perk Transparency:** Goodies/Swags, Certificates, and Food/Refreshments are individually audited as **Confirmed**, **Limited/Raffle**, **Conditional**, or **Unverified**.
-4. **Direct Registration Links:** No affiliate redirects or generic community homepages—direct access to the official RSVP portal.
-5. **Interactive 3D Radar:** WebGL Three.js orbital globe visualizing active Bengaluru technology nodes (AI & ML, Cloud, Open Source, Cybersecurity, Robotics, and Founder mixers).
+1. **India-wide discovery:** City coverage includes Bengaluru, Delhi NCR, Mumbai, Hyderabad, Pune, Chennai, Kolkata, Ahmedabad, Jaipur, Kochi, Indore, Nagpur, Coimbatore, Lucknow, Bhopal and Chandigarh, plus online events.
+2. **Events and hackathons:** Separate feeds for technology meetups, workshops, conferences and hackathons.
+3. **Transparent admission status:** Free, paid or unconfirmed pricing is shown only when supported by the source. Unverified details are not presented as facts.
+4. **Organiser-first registration:** Event records retain organiser event pages and event-specific registration destinations.
+5. **Perk transparency:** Goodies, certificates and food remain **Confirmed**, **Limited/Raffle**, **Conditional** or **Unverified** only when source evidence supports the label.
+6. **Automatic maintenance:** Scheduled discovery imports candidate listings, deduplicates records and archives completed events. Open pages refresh from the public events API.
 
 ---
 
@@ -63,67 +64,19 @@ npm start
 
 ---
 
-## 🔐 Admin Dashboard & Operations
+## 🔄 Discovery, review & operations
 
-The platform includes a private, authenticated administrative operations console:
+The production application uses PostgreSQL through `DATABASE_URL`. A scheduled maintenance route archives completed events and runs the discovery importer.
 
-- **URL:** [http://localhost:3000/admin](http://localhost:3000/admin)
-- **Password:** Configured securely via `ORBIT_ADMIN_PASSWORD` environment variable
+The scheduled importer reads Techsnap's public India-wide city calendars, online-event index, open-hackathon feed and city hackathon pages. Techsnap in turn lists sources such as Luma, Meetup, Commudle, GDG, KonfHub, Devfolio, Unstop and organiser submissions. Every imported record must have a detail page, an organiser event page and an event-specific registration destination.
 
-### Capabilities:
-- **Event Lifecycle:** Create, edit, publish, unpublish, or delete events.
-- **Perk Evidence Matrix:** Record organizer proof for t-shirts, stickers, certificates, and complimentary food.
-- **Audit Logging:** Immutably records every creation, status change, and automated import.
-- **Community Review Queue:** Review public submissions received via `/suggest`.
+New records retain their source URLs and verification notes. Duplicate candidates are matched against registration URL, slug and event name/date. Price, eligibility, registration status and perks are not guessed when the source does not confirm them.
 
----
+- **Daily schedule:** `/api/cron/events-maintenance` (protected by `CRON_SECRET` or `ORBIT_API_SECRET`).
+- **Public discovery API:** `GET /api/events` with filters such as `type`, `city`, `price`, `q` and `when`.
+- **Community suggestions:** `POST /api/suggest`; submissions enter a review queue and are not auto-published.
 
-## 🤖 External AI / ChatGPT Integration API
-
-ORBIT BLR provides a dedicated, authenticated REST API designed so external AI agents (like ChatGPT, Claude, or custom scrapers) can discover and sync events automatically.
-
-### API Endpoints:
-
-| Method | Endpoint | Auth | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/events` | Public | Retrieve published upcoming events with filters |
-| `GET` | `/api/admin/events` | Bearer Token | Retrieve all events including draft & pending reviews |
-| `POST` | `/api/admin/events/import` | Bearer Token | **Bulk import/upsert with deduplication** |
-| `POST` | `/api/admin/events/review` | Bearer Token | Approve, reject, or archive events |
-| `POST` | `/api/admin/events/status` | Bearer Token | Quick update of registration status or perk evidence |
-| `POST` | `/api/suggest` | Public + Honeypot | Community event suggestion pipeline |
-
-### Bulk Ingestion Example (cURL):
-
-```bash
-curl -X POST http://localhost:3000/api/admin/events/import \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_ORBIT_API_SECRET>" \
-  -d '{
-    "events": [
-      {
-        "name": "GDG Bengaluru: GenAI Summit",
-        "category": "AI & ML",
-        "organizer": "Google Developer Group Bangalore",
-        "description": "Production GenAI architectures on Vertex AI.",
-        "start_at": "2026-10-25T10:30:00+05:30",
-        "end_at": "2026-10-25T14:30:00+05:30",
-        "venue": "Google India, RMZ Infinity",
-        "area": "Old Madras Road",
-        "registration_url": "https://gdg.community.dev/events/details/developer-group-bangalore-presents-genai-production-summit/",
-        "registration_status": "open",
-        "goodies_status": "confirmed",
-        "goodies_details": "Official GDG t-shirts and stickers",
-        "certificate_status": "confirmed",
-        "food_status": "complimentary_meals_confirmed",
-        "source_urls": ["https://gdg.community.dev/gdg-bangalore/"],
-        "publication_status": "published"
-      }
-    ]
-  }'
-```
-
-*Note: If an event with the same `registration_url` or `slug` already exists, the API will idempotently update the record rather than creating duplicates.*
+The old `/admin` and `/api/admin/*` endpoints are retired and return 404. Do not use the legacy admin import examples from older project versions.
 
 ---
 
@@ -144,15 +97,14 @@ node tests/test-live-api.mjs
 ## 🚢 Deployment Guide
 
 ### Deploying to Vercel:
-1. Connect your GitHub repository to Vercel.
-2. Add environment variables:
-   - `ORBIT_ADMIN_PASSWORD`: Your chosen secure admin dashboard password
-   - `ORBIT_API_SECRET`: Secret token for automated AI updates
-   - `NEXT_PUBLIC_APP_URL`: Your live domain (e.g., `https://orbit-blr.vercel.app`)
-3. For cloud databases, configure `DATABASE_URL` with your Supabase or Neon PostgreSQL connection string and run `schema.sql`.
+1. Connect the GitHub repository to Vercel.
+2. Configure `DATABASE_URL` for the production PostgreSQL database.
+3. Configure `CRON_SECRET` for Vercel scheduled requests and `ORBIT_API_SECRET` for authorised integrations.
+4. Set `NEXT_PUBLIC_APP_URL` to `https://orbit-blr.vercel.app`.
+5. Deploy the production branch and confirm the scheduled maintenance/discovery route is registered.
 
 ---
 
 ## 📄 License & Disclaimer
 
-ORBIT BLR is an independent directory built for the Bengaluru developer community. We are not officially affiliated with Google, AWS, Microsoft, Cisco, or any listed event organizers. All trademarks belong to their respective owners.
+ORBIT BLR is an independent discovery directory serving technology communities across India. We are not officially affiliated with Google, AWS, Microsoft, Cisco, or any listed event organizers. All trademarks belong to their respective owners.
