@@ -94,28 +94,41 @@ function external(raw:string,base:string):string|null{
   }catch{return null;}
 }
 async function resolveRegistrationUrl(raw:string,base:string):Promise<string|null>{
-  const direct=external(raw,base);
+  let current:URL;
+  try{current=new URL(raw,base);}catch{return null;}
+  if(current.protocol!=="https:"||current.username||current.password)return null;
+  const direct=external(current.toString(),base);
   if(direct)return direct;
-  let intermediate:URL;
-  try{intermediate=new URL(raw,base);}catch{return null;}
-  if(intermediate.protocol!=="https:"||!(intermediate.hostname==="techsnap.in"||intermediate.hostname.endsWith(".techsnap.in")))return null;
-  try{
-    let response=await fetch(intermediate.toString(),{
-      method:"HEAD",redirect:"follow",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
-      headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)"}
-    });
-    if(response.status===405||response.status===501){
-      response=await fetch(intermediate.toString(),{
-        method:"GET",redirect:"follow",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
-        headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)","Range":"bytes=0-0"}
+  if(!(current.hostname==="techsnap.in"||current.hostname.endsWith(".techsnap.in")))return null;
+
+  // Only request the trusted Techsnap redirector. Inspect each Location header
+  // manually instead of following an arbitrary third-party redirect on the server.
+  for(let hop=0;hop<4;hop++){
+    try{
+      let response=await fetch(current.toString(),{
+        method:"HEAD",redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
+        headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)"}
       });
-    }
-    const finalUrl=response.url;
-    await response.body?.cancel().catch(()=>{});
-    // Keep the resolved organiser destination even when its platform blocks
-    // automated HEAD/Range checks; never publish the Techsnap redirect itself.
-    return external(finalUrl,intermediate.toString());
-  }catch{return null;}
+      if(response.status===405||response.status===501){
+        await response.body?.cancel().catch(()=>{});
+        response=await fetch(current.toString(),{
+          method:"GET",redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(TIMEOUT),
+          headers:{"User-Agent":"ORBIT-BLR-Discovery/1.0 (+https://orbit-blr.vercel.app)","Range":"bytes=0-0"}
+        });
+      }
+      const location=response.headers.get("location");
+      await response.body?.cancel().catch(()=>{});
+      if(!location)return null;
+      let next:URL;
+      try{next=new URL(location,current);}catch{return null;}
+      if(next.protocol!=="https:"||next.username||next.password)return null;
+      const externalTarget=external(next.toString(),current.toString());
+      if(externalTarget)return externalTarget;
+      if(!(next.hostname==="techsnap.in"||next.hostname.endsWith(".techsnap.in")))return null;
+      current=next;
+    }catch{return null;}
+  }
+  return null;
 }
 function slug(s:string):string{return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,76);}
 function cityFrom(s:string):{city:string|null;state:string|null}{
