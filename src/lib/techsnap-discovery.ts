@@ -237,7 +237,10 @@ async function readDetail(candidate:Candidate):Promise<EventData|null>{
   if(!range)range=jsonDate;
   if(!range&&candidate.kind==="events")range=parseTextDate(description+" "+body);
   if(!range||Date.parse(range.end)<=Date.now()||Date.parse(range.end)<=Date.parse(range.start))return null;
-  const found=candidate.city?{city:candidate.city,state:candidate.state||null}:cityFrom(description+" "+body);
+  const locationLine=body.match(/(?:Location|Venue)\s*[:\-]?\s*([^.!|]{3,240})/i)?.[1]||"";
+  const locationContext=[locationLine,candidate.venue,meta(html,"place"),meta(html,"event:location"),description].filter(Boolean).join(" ");
+  const detailLocation=cityFrom(locationContext);
+  const found=detailLocation.city?detailLocation:{city:candidate.city||null,state:candidate.state||null};
   const online=candidate.forceOnline===true||(/\bonline\b|\bvirtual\b/i.test(description+" "+body)&&!found.city);
   const hybrid=/\bhybrid\b/i.test(description+" "+body);
   const format=hybrid?"hybrid":online?"online":"in_person";
