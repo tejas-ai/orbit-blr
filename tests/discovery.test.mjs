@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterDiscovery, matchesDate, priceLabel, priceStatus, eventCity, eventFormat, readDiscoveryParams } from '../src/lib/discovery.ts';
 import { isHackathonEvent } from '../src/lib/hackathons.ts';
+import { trustedTechsnapUrl } from '../src/lib/techsnap-discovery.ts';
 const now = Date.parse('2026-11-01T00:15:00+05:30'); // Sunday, still Saturday in UTC.
 const base = { id: 'event', name: 'AI workshop', category: 'Developer', organizer: 'Community', description: 'Discuss hackathon projects', city: 'Bengaluru', venue: 'Campus', area: 'Indiranagar', address: 'Bengaluru', topics_covered: ['AI'], start_at: '2026-11-01T10:00:00+05:30', end_at: '2026-11-01T18:00:00+05:30', is_free: true, is_in_person: true, last_verified_at: '2026-10-31T12:00:00Z', publication_status: 'published' };
 const fixtures = [base, { ...base, id: 'hack-free', category: 'Hackathons' }, { ...base, id: 'event-paid', is_free: false }, { ...base, id: 'hack-paid', category: 'Hackathons', is_free: false }];
@@ -65,4 +66,13 @@ test('description mentioning hackathons is not classification', () => {
 test('URLs preserve type/price/date and legacy hackathon links', () => {
   assert.deepEqual(readDiscoveryParams(new URLSearchParams('q=AI&city=Mumbai&type=hackathons&price=paid&when=weekday')), {search:'AI',city:'Mumbai',type:'hackathons',price:'paid',dateFilter:'weekday'});
   assert.equal(readDiscoveryParams(new URLSearchParams('category=Hackathons')).type,'hackathons');
+});
+
+test('event discovery only fetches HTTPS URLs on Techsnap domains', () => {
+  assert.equal(trustedTechsnapUrl('https://techsnap.in/events').hostname, 'techsnap.in');
+  assert.equal(trustedTechsnapUrl('https://feeds.techsnap.in/calendar.ics').hostname, 'feeds.techsnap.in');
+  assert.throws(() => trustedTechsnapUrl('http://techsnap.in/events'));
+  assert.throws(() => trustedTechsnapUrl('https://example.com/calendar.ics'));
+  assert.throws(() => trustedTechsnapUrl('https://techsnap.in:8443/events'));
+  assert.throws(() => trustedTechsnapUrl('https://user@techsnap.in/events'));
 });
